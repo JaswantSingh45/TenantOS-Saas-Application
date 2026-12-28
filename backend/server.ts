@@ -18,29 +18,27 @@ async function startServer() {
   // Attach authenticated, tenant-scoped Socket.IO server to same port 3000 HTTP server
   initSocketServer(httpServer, getAllowedOrigins());
 
-  const PORT = Number(process.env.PORT) || 3000;
   const isProd = process.env.NODE_ENV === 'production';
+  const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
   const projectRoot = path.resolve(import.meta.dirname, '..');
-  const clientDir = path.resolve(projectRoot, 'client');
 
   if (!isProd) {
     const vite = await createViteServer({
-      configFile: path.resolve(clientDir, 'vite.config.js'),
-      root: clientDir,
+      configFile: path.resolve(projectRoot, 'frontend', 'vite.config.ts'),
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(clientDir, 'dist');
+    const distDir = path.resolve(projectRoot, 'dist');
     app.use(express.static(distDir));
-    app.get('/{*path}', (_req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[TenantOS] Full-stack server running at http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
+    console.log(`[TenantOS] Full-stack server running at http://localhost:${PORT} (${isProd ? 'production' : 'development'})`);
   });
 }
 
