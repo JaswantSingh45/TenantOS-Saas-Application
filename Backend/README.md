@@ -1,113 +1,73 @@
 # TenantOS backend
 
-Express 5 REST API using MongoDB through Mongoose, bcrypt password hashing, and JWT bearer authentication.
+TenantOS is a multi-tenant SaaS application with an Express API, a React/Vite client, and a shared HTTP server. The API supports company registration and email verification, authentication, tenant-scoped employee and role management, billing, audit logs, notifications, and platform administration.
 
-## Requirements and local setup
+## Requirements
 
-- Node.js 20 or newer
-- MongoDB (local or Atlas)
+- Node.js 22.18 or newer (for built-in TypeScript type stripping)
+- MongoDB is optional; without `MONGODB_URI`, the API uses a persistent local JSON store
 
-From `Backend`:
+## Backend layout
 
-```powershell
-npm ci
-Copy-Item .env.example .env
-```
+- `server.ts` starts the API and HTTP server, attaches Socket.IO, and serves the Vite client in development or the built client in production.
+- `src/server/app.ts` configures Express, health endpoints, security middleware, and API routes.
+- `src/server/routes/` contains the auth, tenant, employee, RBAC, billing, observability, and super-admin endpoints.
+- `src/server/db/` contains persistence and seed data.
+- `src/server/services/` contains email, cryptography, and activity-log helpers.
+- `tests/security.test.ts` exercises authentication, tenant isolation, RBAC, billing limits, and security behavior.
 
-Set `MONGODB_URI` and replace `JWT_SECRET` in `.env`. The secret must contain at least 32 characters; generate one with:
+## Configuration
 
-```powershell
-node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
-```
+The server loads environment variables through `dotenv/config`. Create a `Backend/.env` file and configure the variables you need:
 
-Start the API with `npm run dev`. By default it listens at `http://localhost:5000` and allows the Vite origin `http://localhost:5173`. Set `CLIENT_ORIGIN` if the client uses a different origin. Never commit `.env` or expose server secrets or the MongoDB URI to the browser.
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP port; defaults to `3000` |
+| `NODE_ENV` | Set to `production` to serve `client/dist` |
+| `MONGODB_URI` | Optional MongoDB connection string; otherwise local JSON persistence is used |
+| `TENANTOS_DB_PATH` | Optional path for the local JSON database |
+| `CORS_ORIGINS` | Comma-separated allowed browser origins; defaults to `http://localhost:3000` |
+| `APP_URL` | Optional additional allowed origin and production HTTPS URL |
+| `JWT_ACCESS_SECRET` | Access-token signing secret; set a unique secret outside local development |
+| `JWT_REFRESH_SECRET` | Refresh-token signing secret; set a unique secret outside local development |
+| `SUPER_ADMIN_EMAIL` | Optional email for the seeded super-admin account |
+| `SUPER_ADMIN_PASSWORD` | Optional password for the seeded super-admin account |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Configure SMTP delivery for email |
+| `SMTP_FROM` | Optional sender address; defaults to `TenantOS <no-reply@tenantos.io>` |
 
-## Environment variables
+Never commit `.env` files or expose server secrets to the client.
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `PORT` | No | `5000` | HTTP port |
-| `NODE_ENV` | No | `development` | Runtime environment |
-| `MONGODB_URI` | Yes | — | MongoDB connection string |
-| `JWT_SECRET` | Yes | — | Signing secret, minimum 32 characters |
-| `JWT_EXPIRES_IN` | No | `1h` | JWT lifetime accepted by `jsonwebtoken` |
-| `CLIENT_ORIGIN` | No | `http://localhost:5173` | Allowed browser origin |
+## API overview
 
-## Authentication and authorization
+All API routes are under `/api`.
 
-Send authenticated requests with `Authorization: Bearer <token>`. JWTs contain the user ID as `sub`; authentication reloads the user from MongoDB, so the trusted role and organization come from the current database record rather than client-supplied claims. Password hashes are excluded from normal queries and public responses.
+| Prefix | Purpose |
+| --- | --- |
+| `/health`, `/health/live`, `/health/ready` | Liveness and readiness checks |
+| `/auth` | Registration, email verification, login, sessions, and password recovery |
+| `/tenants` | Tenant profile, settings, dashboard, and workspaces |
+| `/employees` | Employee management and invitations |
+| `/rbac` | Roles and permissions |
+| `/billing` | Plans and subscriptions |
+| `/observability` | Audit logs and notifications |
+| `/superadmin` | Platform overview and tenant status management |
 
-The only roles in the current `User` schema are `admin` and `member`. Public registration creates a new organization and its first `admin`; any submitted role is ignored. Only an authenticated organization admin can create members, and the server assigns `member` (requesting a role is rejected). Organization update and member-management endpoints require `admin`.
+Most tenant routes require authentication and permissions. Tenant identity is derived from the authenticated session; client-supplied tenant identifiers are not trusted for access control.
 
-## API endpoints
+## Running and tests
 
-| Method and path | Access | Behavior |
-| --- | --- | --- |
-| `GET /api/health` | Public | Health status |
-| `POST /api/auth/register` | Public | Create an organization and its first admin; returns `201` and `{ message, token, user }` |
-| `POST /api/auth/login` | Public, rate-limited | Verify credentials; returns `200` and `{ message, token, user }` |
-| `GET /api/auth/me` | Authenticated | Return the current public profile |
-| `PATCH /api/auth/me` | Authenticated | Update only `{ "fullName": "..." }` on the current profile |
-| `GET /api/organizations/:organizationId` | Authenticated, own organization | Read own organization |
-| `PATCH /api/organizations/:organizationId` | Own organization admin | Update only `{ "name": "..." }` |
-| `GET /api/organizations/:organizationId/members` | Own organization admin | List members without password hashes |
-| `POST /api/organizations/:organizationId/members` | Own organization admin | Create a member from `{ fullName, email, password }`; role is server-assigned |
-| `GET /api/dashboard` | Authenticated | Return the current tenant's summary and recent users |
-
-Organization routes compare the requested ID with the authenticated user's database-backed `organizationId`. A different tenant receives `403`, and organization writes query by the authenticated organization ID. Invalid input returns `400`, missing or invalid credentials return `401`, and insufficient role or cross-tenant access returns `403`.
-
-### Register request
-
-```json
-{
-  "fullName": "Jane Smith",
-  "organizationName": "Acme Inc.",
-  "email": "jane@example.com",
-  "password": "a-password-with-8-or-more-characters"
-}
-```
-
-### Create member request
-
-```json
-{
-  "fullName": "Jordan Lee",
-  "email": "jordan@example.com",
-  "password": "a-password-with-8-or-more-characters"
-}
-```
-
-## Tests
-
-`npm run check` syntax-checks the backend source. `npm test` runs HTTP integration tests against MongoDB and drops its generated, isolated test database at completion. The URI must use the dedicated `tenantos_member4_test` database name; the test runner appends a random suffix before connecting, so the configured base database is not cleared.
+Install backend dependencies from `Backend`:
 
 ```powershell
-$env:MONGODB_TEST_URI = "mongodb://127.0.0.1:27017/tenantos_member4_test"
-npm test
+npm install
+npm run dev
 ```
 
-The importable Postman collection is in [`docs/member-4/TenantOS-Member-4.postman_collection.json`](../docs/member-4/TenantOS-Member-4.postman_collection.json). See [`docs/member-4/README.md`](../docs/member-4/README.md) for verified test results and limitations.
+In another terminal, install the client dependencies from `client` and start the client if needed:
 
-### `GET /api/dashboard`
-
-Requires `Authorization: Bearer <token>`. Returns the authenticated user's organization name, tenant-scoped user counts, and up to five most recently joined users. Tenant scope is derived from the verified user's database record; the request cannot select a different organization.
-
-```json
-{
-  "dashboard": {
-    "organization": { "id": "organization-id", "name": "Acme Inc." },
-    "metrics": { "totalUsers": 8, "adminCount": 2, "memberCount": 6 },
-    "recentUsers": [
-      {
-        "id": "user-id",
-        "fullName": "Jordan Lee",
-        "email": "jordan@example.com",
-        "role": "member",
-        "joinedAt": "2026-12-21T12:00:00.000Z"
-      }
-    ]
-  }
-}
+```powershell
+npm install
+npm run dev
 ```
 
-The dashboard endpoint uses the authenticated user's database-backed organization ID and does not accept a tenant ID from the request. Integration tests verify authentication, tenant isolation, response fields, and the five-user limit.
+The backend runs on port `3000` by default and starts the Vite client middleware in development. Run `npm run check` for syntax checks and `npm test` for the security integration tests.
