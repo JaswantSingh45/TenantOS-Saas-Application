@@ -7,8 +7,13 @@ import { createApiApp, getAllowedOrigins } from './src/server/app.ts';
 import { seedSystemData } from './src/server/db/seed.ts';
 import { db } from './src/server/db/store.ts';
 import { initSocketServer } from './src/server/realtime/socket.ts';
+import dns from 'node:dns';
 
 async function startServer() {
+    const dnsServers = process.env.DNS_SERVERS?.split(',').map(s => s.trim()).filter(Boolean);
+  if (dnsServers?.length) {
+    dns.setServers(dnsServers);
+  }
   await db.connect();
   await seedSystemData();
 
